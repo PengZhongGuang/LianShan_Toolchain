@@ -1,0 +1,797 @@
+// =====================================================================
+// TOOL_MAIN.lss —— 连山工具链 network 模块六步流水线
+//
+//   [1] GCC_ls_bin   编 net.ls → 根目录 net_C / net_C.a / net_C.lslib
+//   [2] main_ls_bin4 编 net.ls → 根目录 net   / net.a   / net.lslib
+//   [3] 比对 C 版 vs 自举版（运行输出 + .a 导出符号集合）
+//   [4] 测试 net / net.a / net.lslib
+//   [5] git 提交（本工程无 .git → 跳过）
+//   [6] 复制 net → 9 个兄弟工程 bin/，net.a + net.lslib → lib/
+//
+//   跑法： cd /Users/zihua/Desktop/LianShan_Toolchain && ./LSS TOOL_MAIN.lss
+//   报告： TOOL_MAIN_TestReport.md（仅失败时写）
+//   注意： .lss 里不能定义函数（会被嵌进 __script 函数体内 → 语法错），
+//          全部流程写成顶层代码，用 loop + or 组织。
+// =====================================================================
+
+ls_bit64 ROOT = "/Users/zihua/Desktop/LianShan_Toolchain";
+ls_bit64 NETD = "/Users/zihua/Desktop/LianShan_Toolchain/build/netmod";
+ls_bit64 BLD  = "/Users/zihua/Desktop/LianShan_Toolchain/build";
+ls_bit64 REP  = "/Users/zihua/Desktop/LianShan_Toolchain/TOOL_MAIN_TestReport.md";
+
+ls_bit64 cc_c   = "/Users/zihua/Desktop/LianShan_Toolchain/GCC_ls_bin";
+ls_bit64 cc_b   = "/Users/zihua/Desktop/LianShan_Toolchain/main_ls_bin4";
+ls_bit64 clang  = "/usr/bin/clang";
+ls_bit64 libtool= "/usr/bin/libtool";
+ls_bit64 nmbin  = "/usr/bin/nm";
+
+ls_bit64 f_netls = scat:ROOT, "/net.ls";
+ls_bit64 f_netC  = scat:ROOT, "/net_C";
+ls_bit64 f_net   = scat:ROOT, "/net";
+ls_bit64 f_netCa = scat:ROOT, "/net_C.a";
+ls_bit64 f_neta  = scat:ROOT, "/net.a";
+ls_bit64 f_netCl = scat:ROOT, "/net_C.lslib";
+ls_bit64 f_netl  = scat:ROOT, "/net.lslib";
+
+ls_bit64 m_sha = scat:NETD, "/ls_net_sha256.ls";
+ls_bit64 m_aes = scat:NETD, "/ls_net_aes.ls";
+ls_bit64 m_prf = scat:NETD, "/ls_net_prf.ls";
+ls_bit64 m_url = scat:NETD, "/ls_net_url.ls";
+
+ls_bit64 o_host = scat:BLD, "/start_host.o";
+ls_bit64 o_plat = scat:ROOT, "/libls_platform.a";
+ls_bit64 o_base = scat:ROOT, "/libls_baselib.a";
+
+ls_bit64 mdflag = "--module-dir";
+ls_bit64 Sflag  = "-S";
+ls_bit64 oflag  = "-o";
+ls_bit64 cflag  = "-c";
+ls_bit64 nsflag = "-nostartfiles";
+ls_bit64 w_e    = "-Wl,-e,_start";
+ls_bit64 w_st   = "-Wl,-stack_size,0x1000000";
+ls_bit64 w_ld   = "-Wl,-ld_classic";
+ls_bit64 w_ar   = "-Wl,-arch,x86_64";
+ls_bit64 w_pv   = "-Wl,-platform_version,macos,13.0,13.0";
+ls_bit64 w_dy   = "-Wl,-undefined,dynamic_lookup";
+ls_bit64 dylib  = "-dynamiclib";
+ls_bit64 stat   = "-static";
+
+// 公共日志
+ls_bit64 lg = scat:BLD, "/tool_main.log";
+
+// 清旧报告
+ls_bit64 repfd0 = ls_open:REP, flags:1537, mode:420;
+ls_close:repfd0;
+
+// ---- 0. 目录 ----
+ls_bit64 rmk = ls_plat_syscall2:136, BLD, 493;
+
+// =====================================================================
+// 第 1 步：C 版 —— 编译 net.ls → net_c.s → net_c.o → 链接 net_C
+// =====================================================================
+outln:"=== [1/6] GCC_ls_bin 编 net.ls（C 版）===";
+
+// --- 1.1 GCC_ls_bin net.ls --module-dir NETD -S -o net_c.s
+ls_bit64 s_c_net = scat:BLD, "/net_c.s";
+ls_bit64 s_c_log = scat:BLD, "/step1_c.log";
+ls_bit64 av1 = ls_alloc_p:128;
+ls_plat_store64:av1, cc_c;
+ls_plat_store64:(av1+8), f_netls;
+ls_plat_store64:(av1+16), mdflag;
+ls_plat_store64:(av1+24), NETD;
+ls_plat_store64:(av1+32), Sflag;
+ls_plat_store64:(av1+40), oflag;
+ls_plat_store64:(av1+48), s_c_net;
+ls_plat_store64:(av1+56), 0;
+ls_bit64 fd1 = ls_open:s_c_log, flags:1537, mode:420;
+ls_bit64 sv1 = ls_plat_syscall1:41, a1:1;
+ls_bit64 sv2 = ls_plat_syscall1:41, a1:2;
+ls_plat_syscall2:90, a1:fd1, a2:1;
+ls_plat_syscall2:90, a1:fd1, a2:2;
+ls_bit64 pid1 = ls_plat_spawn:cc_c, argv:av1, envp:0;
+ls_bit64 stp1 = ls_alloc_p:8;
+ls_plat_syscall3:7, pid1, stp1, 0;
+ls_bit64 sv1x = ls_plat_load64:stp1;
+ls_plat_syscall2:90, a1:sv1, a2:1;
+ls_plat_syscall2:90, a1:sv2, a2:2;
+ls_close:fd1;
+ls_bit64 e1 = (sv1x / 256) % 256;
+or (e1 != 0) {
+    ls_bit64 rp1 = ls_open:REP, flags:1537, mode:420;
+    ls_write:rp1, buf:"第1步失败：GCC_ls_bin 编译 net.ls 失败\n", len:37;
+    ls_bit64 lc1 = slen:s_c_log;
+    ls_write:rp1, buf:s_c_log, len:lc1;
+    ls_write:rp1, buf:"\n", len:1;
+    ls_close:rp1;
+    quit:1;
+};
+outln:"  net_c.s 生成";
+
+// --- 1.2 clang -c net_c.s -o net_c.o
+ls_bit64 o_netc = scat:BLD, "/net_c.o";
+ls_bit64 av2 = ls_alloc_p:64;
+ls_plat_store64:av2, clang;
+ls_plat_store64:(av2+8), cflag;
+ls_plat_store64:(av2+16), s_c_net;
+ls_plat_store64:(av2+24), oflag;
+ls_plat_store64:(av2+32), o_netc;
+ls_plat_store64:(av2+40), 0;
+ls_bit64 pid2 = ls_plat_spawn:clang, argv:av2, envp:0;
+ls_bit64 stp2 = ls_alloc_p:8;
+ls_plat_syscall3:7, pid2, stp2, 0;
+ls_bit64 sv2x = ls_plat_load64:stp2;
+ls_bit64 e2 = (sv2x / 256) % 256;
+or (e2 != 0) {
+    ls_bit64 rp2 = ls_open:REP, flags:1537, mode:420;
+    ls_write:rp2, buf:"第1步失败：clang -c net_c.s 失败\n", len:33;
+    ls_close:rp2;
+    quit:1;
+};
+
+// --- 1.3 clang 链接 net_C
+ls_bit64 av3 = ls_alloc_p:128;
+ls_plat_store64:av3, clang;
+ls_plat_store64:(av3+8), nsflag;
+ls_plat_store64:(av3+16), w_e;
+ls_plat_store64:(av3+24), w_st;
+ls_plat_store64:(av3+32), w_ld;
+ls_plat_store64:(av3+40), w_ar;
+ls_plat_store64:(av3+48), w_pv;
+ls_plat_store64:(av3+56), o_netc;
+ls_plat_store64:(av3+64), o_host;
+ls_plat_store64:(av3+72), o_plat;
+ls_plat_store64:(av3+80), o_base;
+ls_plat_store64:(av3+88), oflag;
+ls_plat_store64:(av3+96), f_netC;
+ls_plat_store64:(av3+104), 0;
+ls_bit64 pid3 = ls_plat_spawn:clang, argv:av3, envp:0;
+ls_bit64 stp3 = ls_alloc_p:8;
+ls_plat_syscall3:7, pid3, stp3, 0;
+ls_bit64 sv3x = ls_plat_load64:stp3;
+ls_bit64 e3 = (sv3x / 256) % 256;
+or (e3 != 0) {
+    ls_bit64 rp3 = ls_open:REP, flags:1537, mode:420;
+    ls_write:rp3, buf:"第1步失败：clang 链接 net_C 失败\n", len:33;
+    ls_close:rp3;
+    quit:1;
+};
+outln:"  net_C 链接完成";
+
+// --- 1.4 4 个模块 .o（C 版）
+ls_bit64 o_sha = scat:BLD, "/ls_net_sha256.o";
+ls_bit64 o_aes = scat:BLD, "/ls_net_aes.o";
+ls_bit64 o_prf = scat:BLD, "/ls_net_prf.o";
+ls_bit64 o_url = scat:BLD, "/ls_net_url.o";
+
+ls_bit64 av4 = ls_alloc_p:64;
+ls_plat_store64:av4, cc_c;
+ls_plat_store64:(av4+8), m_sha;
+ls_plat_store64:(av4+16), mdflag;
+ls_plat_store64:(av4+24), NETD;
+ls_plat_store64:(av4+32), cflag;
+ls_plat_store64:(av4+40), oflag;
+ls_plat_store64:(av4+48), o_sha;
+ls_plat_store64:(av4+56), 0;
+ls_bit64 pid4 = ls_plat_spawn:cc_c, argv:av4, envp:0;
+ls_bit64 stp4 = ls_alloc_p:8;
+ls_plat_syscall3:7, pid4, stp4, 0;
+ls_bit64 e4_v = ls_plat_load64:stp4;
+ls_bit64 e4 = (e4_v / 256) % 256;
+or (e4 != 0) { ls_bit64 rp4 = ls_open:REP, flags:1537, mode:420; ls_write:rp4, buf:"第1步失败：编 ls_net_sha256.ls 失败\n", len:36; ls_close:rp4; quit:1; };
+
+ls_bit64 av5 = ls_alloc_p:64;
+ls_plat_store64:av5, cc_c;
+ls_plat_store64:(av5+8), m_aes;
+ls_plat_store64:(av5+16), mdflag;
+ls_plat_store64:(av5+24), NETD;
+ls_plat_store64:(av5+32), cflag;
+ls_plat_store64:(av5+40), oflag;
+ls_plat_store64:(av5+48), o_aes;
+ls_plat_store64:(av5+56), 0;
+ls_bit64 pid5 = ls_plat_spawn:cc_c, argv:av5, envp:0;
+ls_bit64 stp5 = ls_alloc_p:8;
+ls_plat_syscall3:7, pid5, stp5, 0;
+ls_bit64 e5_v = ls_plat_load64:stp5;
+ls_bit64 e5 = (e5_v / 256) % 256;
+or (e5 != 0) { ls_bit64 rp5 = ls_open:REP, flags:1537, mode:420; ls_write:rp5, buf:"第1步失败：编 ls_net_aes.ls 失败\n", len:33; ls_close:rp5; quit:1; };
+
+ls_bit64 av6 = ls_alloc_p:64;
+ls_plat_store64:av6, cc_c;
+ls_plat_store64:(av6+8), m_prf;
+ls_plat_store64:(av6+16), mdflag;
+ls_plat_store64:(av6+24), NETD;
+ls_plat_store64:(av6+32), cflag;
+ls_plat_store64:(av6+40), oflag;
+ls_plat_store64:(av6+48), o_prf;
+ls_plat_store64:(av6+56), 0;
+ls_bit64 pid6 = ls_plat_spawn:cc_c, argv:av6, envp:0;
+ls_bit64 stp6 = ls_alloc_p:8;
+ls_plat_syscall3:7, pid6, stp6, 0;
+ls_bit64 e6_v = ls_plat_load64:stp6;
+ls_bit64 e6 = (e6_v / 256) % 256;
+or (e6 != 0) { ls_bit64 rp6 = ls_open:REP, flags:1537, mode:420; ls_write:rp6, buf:"第1步失败：编 ls_net_prf.ls 失败\n", len:33; ls_close:rp6; quit:1; };
+
+ls_bit64 av7 = ls_alloc_p:64;
+ls_plat_store64:av7, cc_c;
+ls_plat_store64:(av7+8), m_url;
+ls_plat_store64:(av7+16), mdflag;
+ls_plat_store64:(av7+24), NETD;
+ls_plat_store64:(av7+32), cflag;
+ls_plat_store64:(av7+40), oflag;
+ls_plat_store64:(av7+48), o_url;
+ls_plat_store64:(av7+56), 0;
+ls_bit64 pid7 = ls_plat_spawn:cc_c, argv:av7, envp:0;
+ls_bit64 stp7 = ls_alloc_p:8;
+ls_plat_syscall3:7, pid7, stp7, 0;
+ls_bit64 e7_v = ls_plat_load64:stp7;
+ls_bit64 e7 = (e7_v / 256) % 256;
+or (e7 != 0) { ls_bit64 rp7 = ls_open:REP, flags:1537, mode:420; ls_write:rp7, buf:"第1步失败：编 ls_net_url.ls 失败\n", len:33; ls_close:rp7; quit:1; };
+
+// --- 1.5 libtool -static -o net_C.a 4 个 .o
+ls_bit64 av8 = ls_alloc_p:64;
+ls_plat_store64:av8, libtool;
+ls_plat_store64:(av8+8), stat;
+ls_plat_store64:(av8+16), oflag;
+ls_plat_store64:(av8+24), f_netCa;
+ls_plat_store64:(av8+32), o_sha;
+ls_plat_store64:(av8+40), o_aes;
+ls_plat_store64:(av8+48), o_prf;
+ls_plat_store64:(av8+56), o_url;
+ls_plat_store64:(av8+64), 0;
+ls_bit64 pid8 = ls_plat_spawn:libtool, argv:av8, envp:0;
+ls_bit64 stp8 = ls_alloc_p:8;
+ls_plat_syscall3:7, pid8, stp8, 0;
+ls_bit64 e8_v = ls_plat_load64:stp8;
+ls_bit64 e8 = (e8_v / 256) % 256;
+or (e8 != 0) { ls_bit64 rp8 = ls_open:REP, flags:1537, mode:420; ls_write:rp8, buf:"第1步失败：libtool 打 net_C.a 失败\n", len:36; ls_close:rp8; quit:1; };
+
+// --- 1.6 clang -dynamiclib → net_C.lslib
+ls_bit64 av9 = ls_alloc_p:128;
+ls_plat_store64:av9, clang;
+ls_plat_store64:(av9+8), dylib;
+ls_plat_store64:(av9+16), w_ar;
+ls_plat_store64:(av9+24), w_dy;
+// 注意：prf.o 内联了 sha256 全量定义 → 不能再给 o_sha，否则 duplicate
+ls_plat_store64:(av9+32), o_prf;
+ls_plat_store64:(av9+40), o_aes;
+ls_plat_store64:(av9+48), o_url;
+ls_plat_store64:(av9+56), oflag;
+ls_plat_store64:(av9+64), f_netCl;
+ls_plat_store64:(av9+72), 0;
+ls_bit64 pid9 = ls_plat_spawn:clang, argv:av9, envp:0;
+ls_bit64 stp9 = ls_alloc_p:8;
+ls_plat_syscall3:7, pid9, stp9, 0;
+ls_bit64 e9_v = ls_plat_load64:stp9;
+ls_bit64 e9 = (e9_v / 256) % 256;
+or (e9 != 0) { ls_bit64 rp9 = ls_open:REP, flags:1537, mode:420; ls_write:rp9, buf:"第1步失败：clang 打 net_C.lslib 失败\n", len:36; ls_close:rp9; quit:1; };
+outln:"  net_C.a / net_C.lslib 完成";
+
+// =====================================================================
+// 第 2 步：自举版
+// =====================================================================
+outln:"=== [2/6] main_ls_bin4 编 net.ls（自举版）===";
+
+ls_bit64 s_b_net = scat:BLD, "/net_b.s";
+ls_bit64 s_b_log = scat:BLD, "/step2_b.log";
+ls_bit64 b1 = ls_alloc_p:64;
+ls_plat_store64:b1, cc_b;
+ls_plat_store64:(b1+8), f_netls;
+ls_plat_store64:(b1+16), mdflag;
+ls_plat_store64:(b1+24), NETD;
+ls_plat_store64:(b1+32), Sflag;
+ls_plat_store64:(b1+40), oflag;
+ls_plat_store64:(b1+48), s_b_net;
+ls_plat_store64:(b1+56), 0;
+ls_bit64 ffd1 = ls_open:s_b_log, flags:1537, mode:420;
+ls_plat_syscall2:90, a1:ffd1, a2:1;
+ls_plat_syscall2:90, a1:ffd1, a2:2;
+ls_bit64 bpid1 = ls_plat_spawn:cc_b, argv:b1, envp:0;
+ls_bit64 bstp1 = ls_alloc_p:8;
+ls_plat_syscall3:7, bpid1, bstp1, 0;
+ls_plat_syscall2:90, a1:sv1, a2:1;
+ls_plat_syscall2:90, a1:sv2, a2:2;
+ls_close:ffd1;
+ls_bit64 f1_v = ls_plat_load64:bstp1;
+ls_bit64 f1 = (f1_v / 256) % 256;
+or (f1 != 0) {
+    ls_bit64 rp10 = ls_open:REP, flags:1537, mode:420;
+    ls_write:rp10, buf:"第2步失败：main_ls_bin4 编译 net.ls 失败\n", len:39;
+    ls_bit64 lb1 = slen:s_b_log;
+    ls_write:rp10, buf:s_b_log, len:lb1;
+    ls_write:rp10, buf:"\n", len:1;
+    ls_close:rp10;
+    quit:1;
+};
+outln:"  net_b.s 生成";
+
+ls_bit64 o_netb = scat:BLD, "/net_b.o";
+ls_bit64 b2 = ls_alloc_p:64;
+ls_plat_store64:b2, clang;
+ls_plat_store64:(b2+8), cflag;
+ls_plat_store64:(b2+16), s_b_net;
+ls_plat_store64:(b2+24), oflag;
+ls_plat_store64:(b2+32), o_netb;
+ls_plat_store64:(b2+40), 0;
+ls_bit64 bpid2 = ls_plat_spawn:clang, argv:b2, envp:0;
+ls_bit64 bstp2 = ls_alloc_p:8;
+ls_plat_syscall3:7, bpid2, bstp2, 0;
+ls_bit64 f2_v = ls_plat_load64:bstp2;
+ls_bit64 f2 = (f2_v / 256) % 256;
+or (f2 != 0) { ls_bit64 rp11 = ls_open:REP, flags:1537, mode:420; ls_write:rp11, buf:"第2步失败：clang -c net_b.s 失败\n", len:33; ls_close:rp11; quit:1; };
+
+ls_bit64 bl1 = ls_alloc_p:128;
+ls_plat_store64:bl1, clang;
+ls_plat_store64:(bl1+8), nsflag;
+ls_plat_store64:(bl1+16), w_e;
+ls_plat_store64:(bl1+24), w_st;
+ls_plat_store64:(bl1+32), w_ld;
+ls_plat_store64:(bl1+40), w_ar;
+ls_plat_store64:(bl1+48), w_pv;
+ls_plat_store64:(bl1+56), o_netb;
+ls_plat_store64:(bl1+64), o_host;
+ls_plat_store64:(bl1+72), o_plat;
+ls_plat_store64:(bl1+80), o_base;
+ls_plat_store64:(bl1+88), oflag;
+ls_plat_store64:(bl1+96), f_net;
+ls_plat_store64:(bl1+104), 0;
+ls_bit64 bpid3 = ls_plat_spawn:clang, argv:bl1, envp:0;
+ls_bit64 bstp3 = ls_alloc_p:8;
+ls_plat_syscall3:7, bpid3, bstp3, 0;
+ls_bit64 f3_v = ls_plat_load64:bstp3;
+ls_bit64 f3 = (f3_v / 256) % 256;
+or (f3 != 0) { ls_bit64 rp12 = ls_open:REP, flags:1537, mode:420; ls_write:rp12, buf:"第2步失败：clang 链接 net 失败\n", len:33; ls_close:rp12; quit:1; };
+outln:"  net 链接完成";
+
+// 4 模块 .o（自举版）
+ls_bit64 ob_sha = scat:BLD, "/ls_net_sha256_b.o";
+ls_bit64 ob_aes = scat:BLD, "/ls_net_aes_b.o";
+ls_bit64 ob_prf = scat:BLD, "/ls_net_prf_b.o";
+ls_bit64 ob_url = scat:BLD, "/ls_net_url_b.o";
+
+ls_bit64 b3 = ls_alloc_p:64;
+ls_plat_store64:b3, cc_b;
+ls_plat_store64:(b3+8), m_sha;
+ls_plat_store64:(b3+16), mdflag;
+ls_plat_store64:(b3+24), NETD;
+ls_plat_store64:(b3+32), cflag;
+ls_plat_store64:(b3+40), oflag;
+ls_plat_store64:(b3+48), ob_sha;
+ls_plat_store64:(b3+56), 0;
+ls_bit64 bpid4 = ls_plat_spawn:cc_b, argv:b3, envp:0;
+ls_bit64 bstp4 = ls_alloc_p:8;
+ls_plat_syscall3:7, bpid4, bstp4, 0;
+ls_bit64 f4_v = ls_plat_load64:bstp4;
+ls_bit64 f4 = (f4_v / 256) % 256;
+or (f4 != 0) { ls_bit64 rp13 = ls_open:REP, flags:1537, mode:420; ls_write:rp13, buf:"第2步失败：自举版编 ls_net_sha256.ls 失败\n", len:42; ls_close:rp13; quit:1; };
+
+ls_bit64 b4 = ls_alloc_p:64;
+ls_plat_store64:b4, cc_b;
+ls_plat_store64:(b4+8), m_aes;
+ls_plat_store64:(b4+16), mdflag;
+ls_plat_store64:(b4+24), NETD;
+ls_plat_store64:(b4+32), cflag;
+ls_plat_store64:(b4+40), oflag;
+ls_plat_store64:(b4+48), ob_aes;
+ls_plat_store64:(b4+56), 0;
+ls_bit64 bpid5 = ls_plat_spawn:cc_b, argv:b4, envp:0;
+ls_bit64 bstp5 = ls_alloc_p:8;
+ls_plat_syscall3:7, bpid5, bstp5, 0;
+ls_bit64 f5_v = ls_plat_load64:bstp5;
+ls_bit64 f5 = (f5_v / 256) % 256;
+or (f5 != 0) { ls_bit64 rp14 = ls_open:REP, flags:1537, mode:420; ls_write:rp14, buf:"第2步失败：自举版编 ls_net_aes.ls 失败\n", len:39; ls_close:rp14; quit:1; };
+
+ls_bit64 b5 = ls_alloc_p:64;
+ls_plat_store64:b5, cc_b;
+ls_plat_store64:(b5+8), m_prf;
+ls_plat_store64:(b5+16), mdflag;
+ls_plat_store64:(b5+24), NETD;
+ls_plat_store64:(b5+32), cflag;
+ls_plat_store64:(b5+40), oflag;
+ls_plat_store64:(b5+48), ob_prf;
+ls_plat_store64:(b5+56), 0;
+ls_bit64 bpid6 = ls_plat_spawn:cc_b, argv:b5, envp:0;
+ls_bit64 bstp6 = ls_alloc_p:8;
+ls_plat_syscall3:7, bpid6, bstp6, 0;
+ls_bit64 f6_v = ls_plat_load64:bstp6;
+ls_bit64 f6 = (f6_v / 256) % 256;
+or (f6 != 0) { ls_bit64 rp15 = ls_open:REP, flags:1537, mode:420; ls_write:rp15, buf:"第2步失败：自举版编 ls_net_prf.ls 失败\n", len:39; ls_close:rp15; quit:1; };
+
+ls_bit64 b6 = ls_alloc_p:64;
+ls_plat_store64:b6, cc_b;
+ls_plat_store64:(b6+8), m_url;
+ls_plat_store64:(b6+16), mdflag;
+ls_plat_store64:(b6+24), NETD;
+ls_plat_store64:(b6+32), cflag;
+ls_plat_store64:(b6+40), oflag;
+ls_plat_store64:(b6+48), ob_url;
+ls_plat_store64:(b6+56), 0;
+ls_bit64 bpid7 = ls_plat_spawn:cc_b, argv:b6, envp:0;
+ls_bit64 bstp7 = ls_alloc_p:8;
+ls_plat_syscall3:7, bpid7, bstp7, 0;
+ls_bit64 f7_v = ls_plat_load64:bstp7;
+ls_bit64 f7 = (f7_v / 256) % 256;
+or (f7 != 0) { ls_bit64 rp16 = ls_open:REP, flags:1537, mode:420; ls_write:rp16, buf:"第2步失败：自举版编 ls_net_url.ls 失败\n", len:39; ls_close:rp16; quit:1; };
+
+ls_bit64 b7 = ls_alloc_p:64;
+ls_plat_store64:b7, libtool;
+ls_plat_store64:(b7+8), stat;
+ls_plat_store64:(b7+16), oflag;
+ls_plat_store64:(b7+24), f_neta;
+ls_plat_store64:(b7+32), ob_sha;
+ls_plat_store64:(b7+40), ob_aes;
+ls_plat_store64:(b7+48), ob_prf;
+ls_plat_store64:(b7+56), ob_url;
+ls_plat_store64:(b7+64), 0;
+ls_bit64 bpid8 = ls_plat_spawn:libtool, argv:b7, envp:0;
+ls_bit64 bstp8 = ls_alloc_p:8;
+ls_plat_syscall3:7, bpid8, bstp8, 0;
+ls_bit64 f8_v = ls_plat_load64:bstp8;
+ls_bit64 f8 = (f8_v / 256) % 256;
+or (f8 != 0) { ls_bit64 rp17 = ls_open:REP, flags:1537, mode:420; ls_write:rp17, buf:"第2步失败：libtool 打 net.a 失败\n", len:34; ls_close:rp17; quit:1; };
+
+ls_bit64 b8 = ls_alloc_p:128;
+ls_plat_store64:b8, clang;
+ls_plat_store64:(b8+8), dylib;
+ls_plat_store64:(b8+16), w_ar;
+ls_plat_store64:(b8+24), w_dy;
+// 同上：prf.o 自带 sha256 → 不给 ob_sha
+ls_plat_store64:(b8+32), ob_prf;
+ls_plat_store64:(b8+40), ob_aes;
+ls_plat_store64:(b8+48), ob_url;
+ls_plat_store64:(b8+56), oflag;
+ls_plat_store64:(b8+64), f_netl;
+ls_plat_store64:(b8+72), 0;
+ls_bit64 bpid9 = ls_plat_spawn:clang, argv:b8, envp:0;
+ls_bit64 bstp9 = ls_alloc_p:8;
+ls_plat_syscall3:7, bpid9, bstp9, 0;
+ls_bit64 f9_v = ls_plat_load64:bstp9;
+ls_bit64 f9 = (f9_v / 256) % 256;
+or (f9 != 0) { ls_bit64 rp18 = ls_open:REP, flags:1537, mode:420; ls_write:rp18, buf:"第2步失败：clang 打 net.lslib 失败\n", len:34; ls_close:rp18; quit:1; };
+outln:"  net.a / net.lslib 完成";
+
+// =====================================================================
+// 第 3 步：一致性比对（运行输出 + .a 符号集合）
+// =====================================================================
+outln:"=== [3/6] 比对 C 版 vs 自举版 ===";
+
+// --- 3.1 运行 net_C 与 net，收输出
+ls_bit64 out_c = scat:BLD, "/out_c.txt";
+ls_bit64 out_b = scat:BLD, "/out_b.txt";
+ls_bit64 ra = ls_alloc_p:32;
+ls_plat_store64:ra, f_netC;
+ls_plat_store64:(ra+8), 0;
+ls_bit64 fdca = ls_open:out_c, flags:1537, mode:420;
+ls_plat_syscall2:90, a1:fdca, a2:1;
+ls_plat_syscall2:90, a1:fdca, a2:2;
+ls_bit64 rpa = ls_plat_spawn:f_netC, argv:ra, envp:0;
+ls_bit64 rstpa = ls_alloc_p:8;
+ls_plat_syscall3:7, rpa, rstpa, 0;
+ls_plat_syscall2:90, a1:sv1, a2:1;
+ls_plat_syscall2:90, a1:sv2, a2:2;
+ls_close:fdca;
+ls_bit64 rc_a_v = ls_plat_load64:rstpa;
+ls_bit64 rc_a = (rc_a_v / 256) % 256;
+
+ls_bit64 rb = ls_alloc_p:32;
+ls_plat_store64:rb, f_net;
+ls_plat_store64:(rb+8), 0;
+ls_bit64 fdcb = ls_open:out_b, flags:1537, mode:420;
+ls_plat_syscall2:90, a1:fdcb, a2:1;
+ls_plat_syscall2:90, a1:fdcb, a2:2;
+ls_bit64 rpb = ls_plat_spawn:f_net, argv:rb, envp:0;
+ls_bit64 rstpb = ls_alloc_p:8;
+ls_plat_syscall3:7, rpb, rstpb, 0;
+ls_plat_syscall2:90, a1:sv1, a2:1;
+ls_plat_syscall2:90, a1:sv2, a2:2;
+ls_close:fdcb;
+ls_bit64 rc_b_v = ls_plat_load64:rstpb;
+ls_bit64 rc_b = (rc_b_v / 256) % 256;
+
+ls_bit64 boxa = ls_alloc_p:16;
+ls_bit64 boxb = ls_alloc_p:16;
+ls_bit64 buf_a = slurp:out_c, outbuf:boxa;
+ls_bit64 buf_b = slurp:out_b, outbuf:boxb;
+ls_bit64 same = seq:buf_a, buf_b;
+
+or (same == 0) {
+    ls_bit64 rp19 = ls_open:REP, flags:1537, mode:420;
+    ls_write:rp19, buf:"第3步不一致：C 版与自举版运行输出不同\n", len:44;
+    ls_write:rp19, buf:"C 版: ", len:7; ls_bit64 la1 = slen:buf_a;
+    ls_write:rp19, buf:buf_a, len:la1; ls_write:rp19, buf:"\n", len:1;
+    ls_write:rp19, buf:"自举版: ", len:10; ls_bit64 lb2 = slen:buf_b;
+    ls_write:rp19, buf:buf_b, len:lb2; ls_write:rp19, buf:"\n", len:1;
+    ls_close:rp19;
+    outln:"  ❌ 运行输出不一致";
+    quit:1;
+};
+outln:"  运行输出一致";
+
+// --- 3.2 .a 导出符号集合
+ls_bit64 sym_c = scat:BLD, "/sym_c.txt";
+ls_bit64 sym_b = scat:BLD, "/sym_b.txt";
+// nm -gU --defined-only net_C.a
+ls_bit64 nm1 = ls_alloc_p:64;
+ls_plat_store64:nm1, nmbin;
+ls_plat_store64:(nm1+8), "-gU";
+ls_plat_store64:(nm1+16), "--defined-only";
+ls_plat_store64:(nm1+24), "-P";
+ls_plat_store64:(nm1+32), f_netCa;
+ls_plat_store64:(nm1+40), 0;
+ls_bit64 fdn1 = ls_open:sym_c, flags:1537, mode:420;
+ls_plat_syscall2:90, a1:fdn1, a2:1;
+ls_plat_syscall2:90, a1:fdn1, a2:2;
+ls_bit64 nm_pid1 = ls_plat_spawn:nmbin, argv:nm1, envp:0;
+ls_bit64 nm_stp1 = ls_alloc_p:8;
+ls_plat_syscall3:7, nm_pid1, nm_stp1, 0;
+ls_plat_syscall2:90, a1:sv1, a2:1;
+ls_plat_syscall2:90, a1:sv2, a2:2;
+ls_close:fdn1;
+
+// nm -gU --defined-only net.a
+ls_bit64 nm2 = ls_alloc_p:64;
+ls_plat_store64:nm2, nmbin;
+ls_plat_store64:(nm2+8), "-gU";
+ls_plat_store64:(nm2+16), "--defined-only";
+ls_plat_store64:(nm2+24), "-P";
+ls_plat_store64:(nm2+32), f_neta;
+ls_plat_store64:(nm2+40), 0;
+ls_bit64 fdn2 = ls_open:sym_b, flags:1537, mode:420;
+ls_plat_syscall2:90, a1:fdn2, a2:1;
+ls_plat_syscall2:90, a1:fdn2, a2:2;
+ls_bit64 nm_pid2 = ls_plat_spawn:nmbin, argv:nm2, envp:0;
+ls_bit64 nm_stp2 = ls_alloc_p:8;
+ls_plat_syscall3:7, nm_pid2, nm_stp2, 0;
+ls_plat_syscall2:90, a1:sv1, a2:1;
+ls_plat_syscall2:90, a1:sv2, a2:2;
+ls_close:fdn2;
+
+ls_bit64 boxc = ls_alloc_p:16;
+ls_bit64 boxd = ls_alloc_p:16;
+ls_bit64 sc_ = slurp:sym_c, outbuf:boxc;
+ls_bit64 sb_ = slurp:sym_b, outbuf:boxd;
+
+// ★ nm -P 输出形如：`_sym T 1234 0` / `file.o:` / 空行
+//   我们只取「第二列是 T 的符号名」→ 写入 outbuf（一个 tok 每行），再比对
+ls_bit64 lc_ = ls_plat_load64:boxc;
+ls_bit64 lb_ = ls_plat_load64:boxd;
+ls_bit64 bufnc = ls_alloc:4096;
+ls_bit64 bufnd = ls_alloc:4096;
+ls_bit64 ncw = 0;
+ls_bit64 i_ = 0;
+loop (; i_ < lc_ ; ; ;) {
+    // 行首
+    ls_bit64 j_ = i_;
+    loop (; j_ < lc_ ; ; ;) {
+        ls_bit64 ch_ = ls_plat_load1:(sc_ + j_);
+        or (ch_ == 10) { loopStop; };
+        j_ = j_ + 1;
+    };
+    // [i_, j_) 一行；找第一空格 → 第二词首
+    ls_bit64 sp1_ = i_;
+    loop (; sp1_ < j_ ; ; ;) {
+        ls_bit64 ch2_ = ls_plat_load1:(sc_ + sp1_);
+        or (ch2_ == 32) { loopStop; };
+        sp1_ = sp1_ + 1;
+    };
+    or (sp1_ < j_) {
+        ls_bit64 w2_ = ls_plat_load1:(sc_ + sp1_ + 1);
+        or (w2_ == 84) {
+            // 第二词首字母 'T' → 取 [i_, sp1_) 为符号名
+            ls_bit64 k_ = 0;
+            loop (; k_ < (sp1_ - i_) ; ; ;) {
+                ls_bit64 cc_ = ls_plat_load1:(sc_ + i_ + k_);
+                ls_plat_store1:(bufnc + ncw), v:cc_;
+                ncw = ncw + 1;
+                k_ = k_ + 1;
+            };
+            ls_plat_store1:(bufnc + ncw), v:10;
+            ncw = ncw + 1;
+        };
+    };
+    i_ = j_ + 1;
+};
+
+// 同理 for sb_
+ls_bit64 ndw = 0;
+ls_bit64 i2_ = 0;
+loop (; i2_ < lb_ ; ; ;) {
+    ls_bit64 j2_ = i2_;
+    loop (; j2_ < lb_ ; ; ;) {
+        ls_bit64 ch3_ = ls_plat_load1:(sb_ + j2_);
+        or (ch3_ == 10) { loopStop; };
+        j2_ = j2_ + 1;
+    };
+    ls_bit64 sp2_ = i2_;
+    loop (; sp2_ < j2_ ; ; ;) {
+        ls_bit64 ch4_ = ls_plat_load1:(sb_ + sp2_);
+        or (ch4_ == 32) { loopStop; };
+        sp2_ = sp2_ + 1;
+    };
+    or (sp2_ < j2_) {
+        ls_bit64 w4_ = ls_plat_load1:(sb_ + sp2_ + 1);
+        or (w4_ == 84) {
+            ls_bit64 k2_ = 0;
+            loop (; k2_ < (sp2_ - i2_) ; ; ;) {
+                ls_bit64 cc2_ = ls_plat_load1:(sb_ + i2_ + k2_);
+                ls_plat_store1:(bufnd + ndw), v:cc2_;
+                ndw = ndw + 1;
+                k2_ = k2_ + 1;
+            };
+            ls_plat_store1:(bufnd + ndw), v:10;
+            ndw = ndw + 1;
+        };
+    };
+    i2_ = j2_ + 1;
+};
+
+ls_bit64 ssame = seq:bufnc, bufnd;
+or (ssame == 0) {
+    ls_bit64 rp20 = ls_open:REP, flags:1537, mode:420;
+    ls_write:rp20, buf:"第3步不一致：.a 导出符号集合不同\n", len:42;
+    ls_close:rp20;
+    outln:"  ❌ 符号集合不一致";
+    quit:1;
+};
+outln:"  符号集合一致";
+
+// =====================================================================
+// 第 4 步：测试
+// =====================================================================
+outln:"=== [4/6] 测试 net / net.a / net.lslib ===";
+ls_bit64 tfail = 0;
+or (rc_a != 0) { tfail = 1; };
+or (rc_b != 0) { tfail = 1; };
+
+// 输出里应含 sha256 OK / aes128 OK / url OK / prf ran
+ls_bit64 k1 = 0;
+ls_bit64 k2 = 0;
+ls_bit64 k3 = 0;
+ls_bit64 k4 = 0;
+// 简单包含检查：逐字节找子串
+ls_bit64 need1 = "sha256 OK";
+ls_bit64 need2 = "aes128 OK";
+ls_bit64 need3 = "url OK";
+ls_bit64 need4 = "prf ran";
+ls_bit64 bl = slen:buf_b;
+// 对每个 need 做子串搜索
+// （用 ls_strstr 或手写循环）
+ls_bit64 pp1 = ls_strstr:buf_b, needle:need1;
+or (pp1 != 0) { k1 = 1; };
+ls_bit64 pp2 = ls_strstr:buf_b, needle:need2;
+or (pp2 != 0) { k2 = 1; };
+ls_bit64 pp3 = ls_strstr:buf_b, needle:need3;
+or (pp3 != 0) { k3 = 1; };
+ls_bit64 pp4 = ls_strstr:buf_b, needle:need4;
+or (pp4 != 0) { k4 = 1; };
+or (k1 + k2 + k3 + k4 != 4) { tfail = 1; };
+
+// net.a / net.lslib 文件存在性
+ls_bit64 rqa = ls_plat_syscall3:33, f_neta, 0, 0;
+or (rqa != 0) {
+    ls_bit64 rp21 = ls_open:REP, flags:1537, mode:420;
+    ls_write:rp21, buf:"第4步失败：net.a 不存在\n", len:27;
+    ls_close:rp21;
+    tfail = 1;
+};
+ls_bit64 rql = ls_plat_syscall3:33, f_netl, 0, 0;
+or (rql != 0) {
+    ls_bit64 rp22 = ls_open:REP, flags:1537, mode:420;
+    ls_write:rp22, buf:"第4步失败：net.lslib 不存在\n", len:32;
+    ls_close:rp22;
+    tfail = 1;
+};
+
+or (tfail != 0) {
+    outln:"  ❌ 测试未通过";
+    quit:1;
+};
+outln:"  ✅ 测试通过";
+
+// =====================================================================
+// 第 5 步：git 提交（本工程无 .git → 跳过）
+// =====================================================================
+outln:"=== [5/6] git 提交 ===";
+ls_bit64 gdir = scat:ROOT, "/.git";
+ls_bit64 grc = ls_plat_syscall3:33, gdir, 0, 0;
+or (grc != 0) {
+    outln:"  ⚠️ 无 .git → 跳过 git 提交";
+};
+or (grc == 0) {
+    ls_bit64 gitbin = "/usr/bin/git";
+    ls_bit64 ga = ls_alloc_p:64;
+    ls_plat_store64:ga, gitbin;
+    ls_plat_store64:(ga+8), "add";
+    ls_plat_store64:(ga+16), "-A";
+    ls_plat_store64:(ga+24), 0;
+    ls_bit64 gpid1 = ls_plat_spawn:gitbin, argv:ga, envp:0;
+    ls_bit64 gstp1 = ls_alloc_p:8;
+    ls_plat_syscall3:7, gpid1, gstp1, 0;
+
+    ls_bit64 gc = ls_alloc_p:64;
+    ls_plat_store64:gc, gitbin;
+    ls_plat_store64:(gc+8), "commit";
+    ls_plat_store64:(gc+16), "-m";
+    ls_plat_store64:(gc+24), "chore(toolchain): network 模块双版对齐 + TOOL_MAIN";
+    ls_plat_store64:(gc+32), 0;
+    ls_bit64 gpid2 = ls_plat_spawn:gitbin, argv:gc, envp:0;
+    ls_bit64 gstp2 = ls_alloc_p:8;
+    ls_plat_syscall3:7, gpid2, gstp2, 0;
+    outln:"  git 提交完成";
+};
+
+// =====================================================================
+// 第 6 步：复制到 9 个兄弟工程
+// =====================================================================
+outln:"=== [6/6] 复制到兄弟工程 ===";
+ls_bit64 nocopy = env:"TOOL_MAIN_NO_COPY";
+or (nocopy != 0) {
+    outln:"  （TOOL_MAIN_NO_COPY 已设置 → 跳过）";
+};
+or (nocopy == 0) {
+    ls_bit64 cpbin = "/bin/cp";
+    ls_bit64 db = "/Users/zihua/Desktop/";
+    // 9 个兄弟工程名（循环前缀拼）
+    ls_bit64 nm1a = "LianShan_Linker";
+    ls_bit64 nm1b = "LianShan_BaseLibrary";
+    ls_bit64 nm1c = "LianShan_Assembler";
+    ls_bit64 nm1d = "LianShan_Platform";
+    ls_bit64 nm1e = "LianShan_SeeProgram";
+    ls_bit64 nm1f = "LianShan_SysKernel";
+    ls_bit64 nm1g = "LianShan_Scripts";
+    ls_bit64 nm1h = "unknown_Compiler";
+    ls_bit64 nm1i = "LianShan_self_bootstrap";
+    // 9 个工程名放到一个数组（ls_bit64 指针表）
+    ls_bit64 peers = ls_alloc_p:128;
+    ls_plat_store64:peers, nm1a;
+    ls_plat_store64:(peers+8), nm1b;
+    ls_plat_store64:(peers+16), nm1c;
+    ls_plat_store64:(peers+24), nm1d;
+    ls_plat_store64:(peers+32), nm1e;
+    ls_plat_store64:(peers+40), nm1f;
+    ls_plat_store64:(peers+48), nm1g;
+    ls_plat_store64:(peers+56), nm1h;
+    ls_plat_store64:(peers+64), nm1i;
+    ls_plat_store64:(peers+72), 0;
+    ls_bit64 pi = 0;
+    loop (; ; ;) {
+        ls_bit64 pn = ls_plat_load64:(peers + pi * 8);
+        or (pn == 0) { loopStop; };
+        ls_bit64 pdir = scat:db, pn;
+        ls_bit64 pbin = scat:pdir, "/bin";
+        ls_bit64 plib = scat:pdir, "/lib";
+        ls_bit64 mr1 = ls_plat_syscall2:136, pbin, 493;
+        ls_bit64 mr2 = ls_plat_syscall2:136, plib, 493;
+        // cp net → bin/net
+        ls_bit64 cpa = ls_alloc_p:64;
+        ls_plat_store64:cpa, cpbin;
+        ls_plat_store64:(cpa+8), f_net;
+        ls_plat_store64:(cpa+16), pbin;
+        ls_plat_store64:(cpa+24), 0;
+        ls_bit64 cpid1 = ls_plat_spawn:cpbin, argv:cpa, envp:0;
+        ls_bit64 cstp1 = ls_alloc_p:8;
+        ls_plat_syscall3:7, cpid1, cstp1, 0;
+        // cp net.a → lib/net.a
+        ls_bit64 cpb = ls_alloc_p:64;
+        ls_plat_store64:cpb, cpbin;
+        ls_plat_store64:(cpb+8), f_neta;
+        ls_plat_store64:(cpb+16), plib;
+        ls_plat_store64:(cpb+24), 0;
+        ls_bit64 cpid2 = ls_plat_spawn:cpbin, argv:cpb, envp:0;
+        ls_bit64 cstp2 = ls_alloc_p:8;
+        ls_plat_syscall3:7, cpid2, cstp2, 0;
+        // cp net.lslib → lib/net.lslib
+        ls_bit64 cpc = ls_alloc_p:64;
+        ls_plat_store64:cpc, cpbin;
+        ls_plat_store64:(cpc+8), f_netl;
+        ls_plat_store64:(cpc+16), plib;
+        ls_plat_store64:(cpc+24), 0;
+        ls_bit64 cpid3 = ls_plat_spawn:cpbin, argv:cpc, envp:0;
+        ls_bit64 cstp3 = ls_alloc_p:8;
+        ls_plat_syscall3:7, cpid3, cstp3, 0;
+        outln:pn;
+        pi = pi + 1;
+    };
+};
+outln:"=== 全部完成 ===";
+quit:0;
+return 0;

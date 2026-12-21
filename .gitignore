@@ -1,0 +1,42 @@
+# ---- 构建产物 ----
+build/
+*.o
+*.s
+!libs/*.s
+a.s
+a.o
+
+# ---- 各 net 产物（可 ./LSS TOOL_MAIN.lss 重建）----
+net
+net_C
+net.a
+net_C.a
+net.lslib
+net_C.lslib
+TOOL_MAIN_TestReport.md
+
+# ---- 外部依赖（工具链二进制 + 基础库/平台库，来自各自工程，不入库）----
+GCC_ls_bin
+main_ls_bin4
+LSA
+LSL
+LSS
+libls_baselib.a
+libls_baselib.lslib
+libls_platform.a
+libls_platform.lslib
+libls_scripts.a
+libls_scripts.lslib
+ls_link.a
+ls_link.lslib
+
+# ---- 备份 / 垃圾桶 ----
+src/network.bak_*
+未命名文件夹/
+
+# ---- 外部软链（指向别的工程，入库会断链）----
+docs/连山生态总目录.md
+
+# ---- 杂项 ----
+.DS_Store
+*.log
